@@ -7,6 +7,7 @@ from warm_factors import FACTORS, UNKNOWN
 from district_ui import render_district
 from scenario_studio import render_studio
 from adaptive_ui import render_adaptive
+from aaps_demo import render_aaps_demo
 from field_import import preview_field_import
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
@@ -705,7 +706,10 @@ glass_accepted = st.sidebar.selectbox("Glass accepted in recycling?", ["Yes", "N
 st.sidebar.caption("AI vision is enabled when a server-side API key is configured.")
 
 
-studio_tab, adaptive_tab, *tabs = st.tabs(["Scenario studio", "Adaptive lab", "Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
+aaps_tab, studio_tab, adaptive_tab, *tabs = st.tabs(["AAPS Simulator", "Scenario studio", "Adaptive lab", "Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
+
+with aaps_tab:
+    render_aaps_demo()
 
 with studio_tab:
     render_studio()
