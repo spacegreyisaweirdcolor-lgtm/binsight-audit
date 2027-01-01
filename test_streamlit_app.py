@@ -51,6 +51,25 @@ class StreamlitTests(unittest.TestCase):
         self.assertTrue(any(x.label=="Potentially correctable" and x.value=="0.10 kg" for x in a.metric))
         self.assertTrue(any(x.label=="Diversion mass with supported material factor" and x.value=="0.00 / 0.10 kg" for x in a.metric))
 
+    def test_district_demo(self):
+        a=self.new()
+        get(a.radio,"District data source").set_value("Synthetic district demonstration").run()
+        self.assertFalse(a.exception)
+        get(a.button,"Optimize district allocation").click().run()
+        self.assertFalse(a.exception)
+        result=a.session_state.district_result[1]
+        self.assertGreaterEqual(result["mass"]["policy_kg"],result["equal"]["policy_kg"])
+        self.assertGreaterEqual(result["balanced"]["min_coverage"],result["mass"]["min_coverage"])
+        self.assertTrue(any(x.label=="Pooled maximum physical mass" for x in a.metric))
+        get(a.radio,"Inspect allocation").set_value("balanced").run()
+        self.assertFalse(a.exception)
+        get(a.number_input,"District budget ($)").set_value(100).run()
+        self.assertFalse(a.exception)
+        self.assertFalse(any(x.label=="Pooled maximum physical mass" for x in a.metric))
+        get(a.button,"Optimize district allocation").click().run()
+        self.assertFalse(a.exception)
+        self.assertLessEqual(a.session_state.district_result[1]["mass"]["cost"],100)
+
     def test_csv_coding_and_legacy_import(self):
         old=io.StringIO("date,location,bin_found,item_name,material_category\n2026-12-01,Cafeteria,Trash,Bottle,Plastic\n")
         r=import_audit_csv(old)[0]
