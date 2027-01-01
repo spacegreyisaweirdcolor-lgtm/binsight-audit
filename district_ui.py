@@ -5,6 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from optimize_engine import Opportunity, Action
+from decision_visuals import district_policy_figure
 from district_engine import MAX_SITES, SitePlan, import_site_plan, plan_district, serialize_site, objective_mass
 
 
@@ -117,6 +118,8 @@ def render_district():
         "Minimum site opportunity corrected (%)":p["min_coverage"]*100} for k,p in result.items() if k in labels]),
         hide_index=True,use_container_width=True)
     st.caption("Equal splitting leaves any unspent school allocation unshared. Pooled policies may reallocate it. Effect bounds are scenarios conditional on assumptions, not confidence intervals.")
+    st.plotly_chart(district_policy_figure(result), use_container_width=True, key="district_tradeoff",
+                    theme=None, config={"displayModeBar": False})
     choice=st.radio("Inspect allocation",["mass","balanced","equal"],format_func=labels.get,horizontal=True,key="district_policy_view")
     chosen=result[choice]
     detail=pd.DataFrame([{"School":p["site"],"Selected actions":", ".join(p["selected"]) or "None",
