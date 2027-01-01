@@ -6,6 +6,7 @@ from uuid import uuid4
 from warm_factors import FACTORS, UNKNOWN
 from district_ui import render_district
 from scenario_studio import render_studio
+from adaptive_ui import render_adaptive
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
 
@@ -703,10 +704,13 @@ glass_accepted = st.sidebar.selectbox("Glass accepted in recycling?", ["Yes", "N
 st.sidebar.caption("AI vision is enabled when a server-side API key is configured.")
 
 
-studio_tab, *tabs = st.tabs(["Scenario studio", "Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
+studio_tab, adaptive_tab, *tabs = st.tabs(["Scenario studio", "Adaptive lab", "Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
 
 with studio_tab:
     render_studio()
+
+with adaptive_tab:
+    render_adaptive()
 
 
 with tabs[0]:
