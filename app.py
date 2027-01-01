@@ -7,6 +7,7 @@ from warm_factors import FACTORS, UNKNOWN
 from district_ui import render_district
 from scenario_studio import render_studio
 from adaptive_ui import render_adaptive
+from field_import import preview_field_import
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
 
@@ -1080,6 +1081,37 @@ with tabs[1]:
 
 with tabs[2]:
     st.subheader("Audit log")
+
+    with st.expander("Import measured school audit (CSV)", expanded=not bool(st.session_state.rows)):
+        st.caption("Upload verified, weighed school records in the template format. Unverified weights/routes stay outside the optimizer. Data remain session-only; download and keep your original file.")
+        st.download_button("Download field audit CSV template", audit_template(),
+                           file_name="wastewise_audit_template.csv", mime="text/csv", key="field_audit_template")
+        generation=st.session_state.get("field_upload_generation",0)
+        audit_upload=st.file_uploader("Measured field-audit CSV",type=["csv"],key=f"field_audit_upload_{generation}")
+        if audit_upload is not None:
+            import_mode=st.radio("Import behavior",["Append to current audit","Replace current audit"],
+                                 key="field_audit_mode",horizontal=True)
+            replace=import_mode=="Replace current audit"
+            try:
+                future,stats,count=preview_field_import(audit_upload.getvalue(),st.session_state.rows,replace)
+                pc1,pc2,pc3=st.columns(3)
+                pc1.metric("CSV records",count)
+                pc2.metric("CSV measured mass",f"{stats['measured_kg']:.2f} kg")
+                pc3.metric("CSV verified opportunity",f"{stats['eligible_kg']:.2f} kg")
+                if replace and st.session_state.rows:
+                    st.warning("Replacing clears the current audit log. Download it first if you need it.")
+                confirm=st.checkbox("I confirm these are measured field records (not synthetic data) and approve the selected import behavior.",key=f"field_audit_confirm_{generation}")
+                if st.button("Apply measured audit import",disabled=not confirm,type="primary",key="field_audit_commit"):
+                    st.session_state.rows=future
+                    st.session_state.ai_result=None
+                    st.session_state.pop("latest_opt_plan",None)
+                    st.session_state["field_upload_notice"]=f"Imported {count} measured field records."
+                    st.session_state["field_upload_generation"]=generation+1
+                    st.rerun()
+            except (ValueError, TypeError, UnicodeError, pd.errors.ParserError) as exc:
+                st.error(str(exc))
+        if "field_upload_notice" in st.session_state:
+            st.success(st.session_state.pop("field_upload_notice"))
 
     a, b, c = st.columns([1, 1, 2])
 
