@@ -7,11 +7,12 @@ from statistics import mean
 from random import Random
 import hashlib
 import json
+from warm_factors import savings_per_kg
 
 ROUTES = {"Trash", "Recycling", "Compost"}
 MAX_ACTIONS = 12
 SCENARIOS = ("low", "mid", "high")
-OBJECTIVES = ("combined", "diversion", "contamination")
+OBJECTIVES = ("combined", "diversion", "contamination", "climate")
 
 
 def clean(value):
@@ -37,6 +38,8 @@ class Opportunity:
     target: str
     mass: float
     records: int
+    climate_potential_kgco2e: float = 0.0
+    climate_covered_kg: float = 0.0
 
     @property
     def kind(self):
@@ -66,7 +69,8 @@ def opportunities(rows):
     grouped = {}
     stats = dict(records=0, measured_records=0, measured_kg=0.0, eligible_kg=0.0,
                  unverified_kg=0.0, unverified_records=0, unweighed_records=0,
-                 correct_kg=0.0, excluded_kg=0.0)
+                 correct_kg=0.0, excluded_kg=0.0, climate_covered_kg=0.0,
+                 climate_eligible_kg=0.0)
     seen = set()
     for r in rows:
         rid = clean(r.get("record_id"))
@@ -100,13 +104,19 @@ def opportunities(rows):
         site = clean(r.get("site")) or "Unnamed site"
         location = clean(r.get("location")) or "Unknown location"
         key = (site, location, found, target)
-        old = grouped.get(key, (0.0, 0))
-        grouped[key] = (old[0]+mass, old[1]+1)
+        climate = None
+        if found == "Trash":
+            stats["climate_eligible_kg"] += mass
+            climate = savings_per_kg(clean(r.get("warm_material")), target)
+        covered = mass if climate is not None else 0.0
+        stats["climate_covered_kg"] += covered
+        old = grouped.get(key, (0.0, 0, 0.0, 0.0))
+        grouped[key] = (old[0]+mass, old[1]+1, old[2]+covered*(climate or 0), old[3]+covered)
         stats["eligible_kg"] += mass
     result = []
-    for key, (mass, count) in sorted(grouped.items()):
+    for key, (mass, count, climate_potential, covered) in sorted(grouped.items()):
         oid = hashlib.sha256(json.dumps(key).encode()).hexdigest()[:16]
-        result.append(Opportunity(oid, *key, mass, count))
+        result.append(Opportunity(oid, *key, mass, count, climate_potential, covered))
     return result, stats
 
 
@@ -120,6 +130,10 @@ def validate(groups, actions, budget, objective):
     ids = {g.id for g in groups}
     if len(ids) != len(groups) or any(number(g.mass) is None or g.mass <= 0 for g in groups):
         raise ValueError("Opportunity IDs must be unique and masses positive.")
+    if any(number(g.climate_potential_kgco2e) is None or g.climate_potential_kgco2e < 0
+           or number(g.climate_covered_kg) is None or not 0 <= g.climate_covered_kg <= g.mass
+           or (g.climate_covered_kg == 0 and g.climate_potential_kgco2e != 0) for g in groups):
+        raise ValueError("Invalid climate factor coverage.")
     names = set()
     for a in actions:
         if not a.name.strip() or a.name in names:
@@ -151,9 +165,12 @@ def evaluate(groups, actions, selected, scenario, objective="combined", override
         f = overrides.get(i, getattr(a, scenario))
         for oid in a.targets:
             fractions[oid] = max(fractions.get(oid, 0), f)
-    totals = {"diversion": 0.0, "contamination": 0.0}
+    totals = {"diversion": 0.0, "contamination": 0.0, "climate": 0.0, "climate_covered_diversion": 0.0}
     for g in groups:
-        totals[g.kind] += g.mass * fractions.get(g.id, 0)
+        fraction = fractions.get(g.id, 0)
+        totals[g.kind] += g.mass * fraction
+        totals["climate"] += g.climate_potential_kgco2e * fraction
+        totals["climate_covered_diversion"] += g.climate_covered_kg * fraction
     totals["combined"] = totals["diversion"] + totals["contamination"]
     return {"selected": tuple(selected), "cost": sum(cost_cents(actions[i].cost) for i in selected)/100,
             **totals, "value": totals[objective]}
@@ -196,7 +213,8 @@ def frequent_baseline(groups, actions, budget, scenario, objective):
         return evaluate(groups, actions, (), scenario, objective)
     def key(i):
         n = sum(g.records for g in groups if g.id in actions[i].targets
-                and (objective == "combined" or g.kind == objective))
+                and (objective == "combined" or g.kind == objective
+                     or (objective == "climate" and g.climate_covered_kg > 0)))
         return (-n, actions[i].cost, i)
     i = min(valid, key=key)
     return evaluate(groups, actions, (i,), scenario, objective)
@@ -232,10 +250,11 @@ def sensitivity(groups, actions, budget, objective):
         baseline_high = evaluate(groups, actions, reference["selected"], "mid", objective, {i:a.high})
         regret = max(0.0, low["value"]-baseline_low["value"], high["value"]-baseline_high["value"])
         rows.append({"intervention": a.name, "plan_changes": low["selected"] != reference["selected"] or
-                     high["selected"] != reference["selected"], "max_endpoint_regret_kg": regret,
+                     high["selected"] != reference["selected"], "max_endpoint_regret_kg": regret if objective != "climate" else None,
+                     "max_endpoint_regret_kgco2e": regret if objective == "climate" else None,
                      "low_plan": [actions[j].name for j in low["selected"]],
                      "high_plan": [actions[j].name for j in high["selected"]]})
-    return sorted(rows, key=lambda r: (-r["max_endpoint_regret_kg"], not r["plan_changes"], r["intervention"]))
+    return sorted(rows, key=lambda r: (-(r["max_endpoint_regret_kgco2e"] if objective == "climate" else r["max_endpoint_regret_kg"]), not r["plan_changes"], r["intervention"]))
 
 
 def paired_impact(rows, metric="landfill", controlled=False, draws=4000, seed=42):
