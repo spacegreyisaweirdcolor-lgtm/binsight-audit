@@ -7,10 +7,11 @@ import json
 import pandas as pd
 import streamlit as st
 from warm_factors import FACTORS, UNKNOWN, SOURCE, SOURCE_URL, SHORT_TON_KG
+from decision_visuals import flow_figure, frontier_figure
 
 from optimize_engine import (
     Action, MAX_ACTIONS, clean, opportunities, enumerate_plans, best_plan, evaluate,
-    frontier, frequent_baseline, greedy_baseline, sensitivity, paired_impact, calibrate_effect,
+    frequent_baseline, greedy_baseline, sensitivity, paired_impact, calibrate_effect,
 )
 
 
@@ -259,9 +260,16 @@ def render_optimizer(df):
             "Selected":", ".join(actions[i].name for i in p["selected"]) or "None"}
         for n,p in [("Largest record-count target (one action)",base),("Greedy marginal gain per dollar",greedy),("Exact budget optimization",best)]]),hide_index=True,use_container_width=True)
     st.caption("The count baseline uses saved record counts, not individual-item counts for aggregate CSV rows. All methods use the same assumptions and are limited to the same feasible budget.")
-    curve = pd.DataFrame([{"Cost ($)":p["cost"],f"Goal ({unit})":p["value"]} for p in frontier(plans)])
-    if len(curve)>1:
-        st.scatter_chart(curve,x="Cost ($)",y=f"Goal ({unit})")
+    with st.expander("Interactive decision visualizations", expanded=True):
+        sc = st.radio("Waste-flow effect scenario", ["low","mid","high"],
+                      format_func={"low":"Lower","mid":"Midpoint","high":"Upper"}.get,
+                      index=1, horizontal=True, key="opt_flow_scenario")
+        left, right = st.columns(2)
+        left.plotly_chart(flow_figure(groups, actions, best["selected"], sc), use_container_width=True,
+                          key="opt_flow", theme=None, config={"displayModeBar": False})
+        right.plotly_chart(frontier_figure(plans, best, budget, unit, mode, actions), use_container_width=True,
+                           key="opt_frontier", theme=None, config={"displayModeBar": False})
+        st.caption("Flow shows only verified wrong-bin mass split into modeled correction and remaining incorrect mass. The frontier uses the selected optimization policy.")
     st.caption(f"Exact search evaluated {len(plans):,} feasible portfolios; chart shows nondominated cost/benefit choices up to your budget.")
 
     st.subheader("4. Which evidence should we gather next?")
