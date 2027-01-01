@@ -2,6 +2,11 @@
 import json
 from datetime import date
 from html import escape
+from uuid import uuid4
+from warm_factors import FACTORS, UNKNOWN
+from district_ui import render_district
+from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
+                         audit_template, import_audit_csv)
 
 import pandas as pd
 import plotly.express as px
@@ -61,7 +66,7 @@ BIN_ICONS = {
 
 
 st.set_page_config(
-    page_title="BinSight Audit",
+    page_title="WasteWise | BinSight Audit",
     page_icon="♻️",
     layout="wide",
 )
@@ -166,8 +171,8 @@ st.markdown(
 st.markdown(
     """
 <div class="top-hero">
-    <h1>BinSight Audit</h1>
-    <p>Upload a waste photo. Get an AI sorting recommendation. Answer smart follow-up checks. Save the final result into a live audit dashboard.</p>
+    <h1>WasteWise <span style="font-weight:500;font-size:0.65em">| BinSight Audit</span></h1>
+    <p>Audit waste, verify local disposal routes, optimize your intervention budget, and measure the results.</p>
 </div>
 """,
     unsafe_allow_html=True,
@@ -381,7 +386,7 @@ def refine_recommendation(result, answers, compost_available, glass_accepted):
         reasons.append("special waste risk")
         steps = [
             "Do not place this item in normal trash, recycling, or compost.",
-            "Use a school-approved special drop-off box or ask a staff member.",
+            "Do not handle special waste; notify authorized school staff.",
         ]
         changed = True
 
@@ -579,7 +584,7 @@ def make_recommendation(df):
     if "mixed" in lower:
         return "Show examples of mixed material packaging and explain why these items are difficult to recycle."
     if "special" in lower:
-        return "Create a clearly labeled special drop-off box for batteries, electronics, aerosols, and other risky items."
+        return "Flag special waste for authorized school staff; students should not handle it."
     if "plastic code" in lower or "plastic number" in lower:
         return "Add a sign showing which plastic numbers your school accepts, especially #1 and #2 if those are accepted."
 
@@ -587,50 +592,7 @@ def make_recommendation(df):
 
 
 def load_demo_rows():
-    return [
-        {
-            "date": str(date.today()),
-            "location": "Cafeteria",
-            "bin_found": "Recycling",
-            "item_name": "Chip bag",
-            "material_category": "Mixed material",
-            "ai_bin": "Trash",
-            "final_bin": "Trash",
-            "decision_label": "Likely trash",
-            "confidence": 0.86,
-            "audit_judgment": "Likely contamination",
-            "audit_reason": "flexible plastic film or wrapper usually does not belong in regular recycling",
-            "education_message": "Wrappers and chip bags usually do not belong in regular recycling.",
-        },
-        {
-            "date": str(date.today()),
-            "location": "Cafeteria",
-            "bin_found": "Trash",
-            "item_name": "Clean aluminum can",
-            "material_category": "Metal",
-            "ai_bin": "Recycling",
-            "final_bin": "Recycling",
-            "decision_label": "Likely recycle",
-            "confidence": 0.93,
-            "audit_judgment": "Not diverted",
-            "audit_reason": "refined result suggests recycling, but item was found in trash",
-            "education_message": "Clean cans are often recyclable, but local rules should still be checked.",
-        },
-        {
-            "date": str(date.today()),
-            "location": "Cafeteria",
-            "bin_found": "Recycling",
-            "item_name": "Greasy pizza box",
-            "material_category": "Cardboard",
-            "ai_bin": "Trash",
-            "final_bin": "Trash",
-            "decision_label": "Likely trash",
-            "confidence": 0.78,
-            "audit_judgment": "Likely contamination",
-            "audit_reason": "item is not clean and empty enough for recycling as-is",
-            "education_message": "Grease can make cardboard difficult to recycle.",
-        },
-    ]
+    return demo_audit_rows()
 
 
 def get_df():
@@ -670,13 +632,15 @@ def render_snapshot(df):
         st.info("No saved audit items yet. Save one analyzed item and the dashboard will update here.")
         return
 
+    if "data_source" in df and (df["data_source"] == "demo").any():
+        st.warning("Contains synthetic demo data; do not report these summary figures as field evidence.")
     total = len(df)
     problem_count = len(df[df["audit_judgment"].isin(PROBLEM_JUDGMENTS)])
     problem_rate = problem_count / total if total else 0
 
     m1, m2, m3 = st.columns(3)
-    m1.metric("Saved items", total)
-    m2.metric("Problem items", problem_count)
+    m1.metric("Saved records", total)
+    m2.metric("Problem records", problem_count)
     m3.metric("Problem rate", f"{problem_rate:.0%}")
 
     st.dataframe(
@@ -698,25 +662,27 @@ def build_report(df):
     top_reason = df["audit_reason"].mode()[0]
     recommendation = make_recommendation(df)
 
-    return f"""
-This audit recorded {total} waste items, mostly from the {top_location.lower()} area.
+    warning = "SYNTHETIC DATA INCLUDED: not evidence of real impact.\n\n" if "data_source" in df and (df["data_source"] == "demo").any() else ""
+    return warning + f"""
+This audit recorded {total} waste records, mostly from the {top_location.lower()} area.
 
 The app found a {problem_rate:.0%} sorting problem rate. The most common material category was {top_material.lower()}. The most common sorting issue was: {top_reason}.
 
-Recommended intervention: {recommendation}
+Initial rule-based suggestion (not the budget optimizer): {recommendation}
 
 The value of this audit is that it does not only count waste. It combines AI image recognition with follow-up answers about residue, recycling symbols, caps, and local program rules. That makes the final result more useful than a simple photo classifier.
 """.strip()
 
 
 st.sidebar.header("Site settings")
-st.sidebar.caption("These settings affect the final recommendation.")
+st.sidebar.caption("These settings affect the sorting recommendation.")
+site_name = st.sidebar.text_input("School / site (no personal information)", value="")
 compost_available = st.sidebar.selectbox("Compost available?", ["Yes", "No", "Unsure"])
 glass_accepted = st.sidebar.selectbox("Glass accepted in recycling?", ["Yes", "No", "Unsure"])
 st.sidebar.caption("AI vision is enabled when a server-side API key is configured.")
 
 
-tabs = st.tabs(["Scanner", "Dashboard", "Audit log", "Report"])
+tabs = st.tabs(["Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
 
 
 with tabs[0]:
@@ -737,14 +703,36 @@ with tabs[0]:
             ["Recycling", "Trash", "Compost", "Special drop-off", "Unsure"],
         )
 
-        image_source = st.radio("Photo source", ["Upload", "Camera"], horizontal=True)
+        image_source = st.radio("Input method", ["Manual entry", "Upload", "Camera"], horizontal=True)
+        if st.session_state.get("input_method") != image_source:
+            st.session_state.ai_result = None
+            st.session_state.last_image_signature = None
+            st.session_state.input_method = image_source
 
         image_file = None
         if image_source == "Upload":
             image_file = st.file_uploader("Upload one item photo", type=["jpg", "jpeg", "png", "webp"])
-        else:
+        elif image_source == "Camera":
             image_file = st.camera_input("Take a photo")
-
+        else:
+            with st.form("manual_item"):
+                manual_item = st.text_input("Observed item")
+                manual_material = st.selectbox("Observed material", MATERIALS)
+                manual_route = st.selectbox("Initial sorting guess (optional)", ["Uncertain"] + [b for b in BINS if b != "Uncertain"])
+                if st.form_submit_button("Review manual item"):
+                    if not manual_item.strip():
+                        st.error("Enter an item description.")
+                    else:
+                        manual_label = dict(zip(BINS, DECISIONS))[manual_route]
+                        st.session_state.result_id = uuid4().hex
+                        st.session_state.ai_result = validate_ai_result({
+                            "item_name": manual_item.strip(), "material_category": manual_material,
+                            "likely_bin": manual_route, "decision_label": manual_label,
+                            "confidence": 0, "plain_english": "Manual observation; verify the local route.",
+                            "how_to_dispose": ["Check the site rules or ask an authorized staff member."],
+                            "why": "Entered by the auditor, not inferred from an image.",
+                            "education_message": "A manual guess is not independent route verification."
+                        })
         if image_file is not None:
             image_bytes = image_file.getvalue()
             mime_type = getattr(image_file, "type", None) or "image/jpeg"
@@ -757,13 +745,17 @@ with tabs[0]:
             st.image(image_bytes, caption="Item ready to analyze", use_container_width=True)
 
             if st.button("Analyze item", type="primary", use_container_width=True):
-                api_key = st.secrets.get("VISION_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+                try:
+                    api_key = st.secrets.get("VISION_API_KEY") or st.secrets.get("GEMINI_API_KEY")
+                except Exception:
+                    api_key = None
 
                 if not api_key:
                     st.error("No vision API key found. Add VISION_API_KEY to .streamlit/secrets.toml.")
                 else:
                     try:
                         with st.spinner("Identifying object, material, disposal route, and audit risks..."):
+                            st.session_state.result_id = uuid4().hex
                             st.session_state.ai_result = analyze_image_with_vision(
                                 image_bytes=image_bytes,
                                 mime_type=mime_type,
@@ -773,8 +765,9 @@ with tabs[0]:
                             )
 
                     except Exception as error:
-                        st.error(f"AI analysis failed: {error}")
-        else:
+                        st.error("Vision analysis failed. Try manual entry or ask the app administrator to check the API configuration.")
+        elif image_source != "Manual entry":
+            st.session_state.ai_result = None
             st.info("Upload or take one clear photo. The sorting card will appear on the right.")
 
     with right:
@@ -783,10 +776,11 @@ with tabs[0]:
         result = st.session_state.ai_result
 
         if result is None:
-            st.info("No result yet. After analysis, this area will show the AI recommendation and smart follow-up questions.")
+            st.info("Enter an item manually or upload a photo to start the sorting checks.")
         else:
+            result_key = st.session_state.get("result_id", "initial")
             render_result_card(
-                "AI first pass",
+                "Manual observation" if image_source == "Manual entry" else "AI first pass",
                 result["likely_bin"],
                 result["decision_label"],
                 result["item_name"],
@@ -796,9 +790,9 @@ with tabs[0]:
             m1, m2, m3 = st.columns(3)
             m1.metric("Detected item", result["item_name"])
             m2.metric("Material family", result["material_category"])
-            m3.metric("AI confidence", f"{result['confidence']:.0%}")
+            m3.metric("Model self-reported confidence", "Not used" if image_source == "Manual entry" else f"{result['confidence']:.0%}")
 
-            st.caption("The first pass is not the final answer. The follow-up answers below can change the disposal recommendation.")
+            st.caption("The initial result is not local route verification. Follow-up checks can change the recommendation.")
 
             with st.expander("What AI saw and why", expanded=False):
                 col_a, col_b = st.columns(2)
@@ -827,15 +821,15 @@ with tabs[0]:
             q1, q2 = st.columns(2)
 
             with q1:
-                clean_empty = st.selectbox("Is it completely empty and clean?", ["Unsure", "Yes", "No"])
-                has_food = st.selectbox("Is there food residue?", ["Unsure", "Yes", "No"])
-                has_liquid = st.selectbox("Is there liquid inside or residue from liquid?", ["Unsure", "Yes", "No"])
-                greasy = st.selectbox("Is it greasy or oil-stained?", ["Unsure", "Yes", "No"])
+                clean_empty = st.selectbox("Is it completely empty and clean?", ["Unsure", "Yes", "No"], key=f"check_0_{result_key}")
+                has_food = st.selectbox("Is there food residue?", ["Unsure", "Yes", "No"], key=f"check_1_{result_key}")
+                has_liquid = st.selectbox("Is there liquid inside or residue from liquid?", ["Unsure", "Yes", "No"], key=f"check_2_{result_key}")
+                greasy = st.selectbox("Is it greasy or oil-stained?", ["Unsure", "Yes", "No"], key=f"check_3_{result_key}")
 
             with q2:
-                flexible = st.selectbox("Is it flexible plastic film, a wrapper, or a bag?", ["Unsure", "Yes", "No"])
-                mixed = st.selectbox("Is it mixed-material packaging?", ["Unsure", "Yes", "No"])
-                special = st.selectbox("Is it a battery, electronic, aerosol, sharp, chemical, or medical item?", ["Unsure", "Yes", "No"])
+                flexible = st.selectbox("Is it flexible plastic film, a wrapper, or a bag?", ["Unsure", "Yes", "No"], key=f"check_4_{result_key}")
+                mixed = st.selectbox("Is it mixed-material packaging?", ["Unsure", "Yes", "No"], key=f"check_5_{result_key}")
+                special = st.selectbox("Is it a battery, electronic, aerosol, sharp, chemical, or medical item?", ["Unsure", "Yes", "No"], key=f"check_6_{result_key}")
 
                 if should_show_plastic_checks(result):
                     resin_code = st.selectbox(
@@ -851,10 +845,10 @@ with tabs[0]:
                             "#7 Other",
                             "No symbol visible",
                             "Not applicable",
-                        ],
+                        ], key=f"resin_{result_key}"
                     )
-                    cap_status = st.selectbox("Bottle cap status", ["Unsure", "Cap on", "Cap off", "Not applicable"])
-                    cap_rule = st.selectbox("Does your school accept caps on bottles?", ["Unsure", "Yes, caps accepted on", "No, remove caps", "Not applicable"])
+                    cap_status = st.selectbox("Bottle cap status", ["Unsure", "Cap on", "Cap off", "Not applicable"], key=f"check_7_{result_key}")
+                    cap_rule = st.selectbox("Does your school accept caps on bottles?", ["Unsure", "Yes, caps accepted on", "No, remove caps", "Not applicable"], key=f"check_8_{result_key}")
                 else:
                     resin_code = "Not applicable"
                     cap_status = "Not applicable"
@@ -889,9 +883,9 @@ with tabs[0]:
             )
 
             if refined["changed"]:
-                st.warning("The follow-up answers changed the original AI recommendation.")
+                st.warning("The follow-up answers changed or qualified the initial recommendation.")
             else:
-                st.success("The follow-up answers support the original AI recommendation.")
+                st.info("The initial recommendation was not changed by the follow-up checks; verify it locally.")
 
             st.markdown("<div class='detail-card'>", unsafe_allow_html=True)
             bullet_list("Final disposal steps", refined["steps"], "No disposal steps available.")
@@ -906,38 +900,64 @@ with tabs[0]:
 
             audit_judgment, audit_reason = infer_audit_judgment(bin_found, refined)
 
-            st.subheader("Audit interpretation")
+            st.subheader("Preliminary audit interpretation")
             st.success(f"{audit_judgment}: {audit_reason}")
 
             with st.expander("Optional manual correction"):
-                edited_item = st.text_input("Item name", value=result["item_name"])
+                edited_item = st.text_input("Item name", value=result["item_name"], key=f"item_{result_key}")
                 edited_material = st.selectbox(
                     "Material family",
                     MATERIALS,
-                    index=MATERIALS.index(result["material_category"]),
+                    index=MATERIALS.index(result["material_category"]), key=f"material_{result_key}",
                 )
                 edited_bin = st.selectbox(
                     "Final disposal bin",
-                    BINS,
-                    index=BINS.index(refined["final_bin"]),
+                    ["Use current recommendation"] + BINS,
+                    key=f"bin_{result_key}",
                 )
-                edited_decision = st.selectbox(
-                    "Decision label",
-                    DECISIONS,
-                    index=DECISIONS.index(refined["final_label"]),
-                )
-                notes = st.text_area("Notes", value="")
+                notes = st.text_area("Notes", value="", key=f"notes_{result_key}")
 
+            st.subheader("Measured waste and verified route")
+            st.caption("Optional for classification, required for optimization. Use a measured mass for the recorded item/group; do not guess. For special or unsafe waste, do not handle it; notify authorized staff.")
+            mass_kg = st.number_input("Measured mass (kg)", min_value=0.0, step=0.01, format="%.3f", value=None, key=f"mass_{result_key}")
+            verified_target = st.selectbox("Independently verified feasible target route",
+                ["Not verified", "Trash", "Recycling", "Compost", "Special drop-off"], key=f"verified_{result_key}")
+            warm_material = st.selectbox("Independently identified WARM material (optional climate screening)",
+                [UNKNOWN] + list(FACTORS), key=f"warm_{result_key}",
+                help="Select only a material you can verify. Do not guess a resin, metal or paper grade.")
+            verification_note = st.text_input("Local verification source (staff, hauler rule or approved pilot)", placeholder="No personal information", key=f"proof_{result_key}")
+            if verified_target != "Not verified" and not verification_note.strip():
+                st.caption("Without a recorded verification source, this route will be saved as unverified.")
             if st.button("Save final result to audit dashboard", type="primary", use_container_width=True):
+                corrected_target = refined["final_bin"] if edited_bin == "Use current recommendation" else edited_bin
+                corrected_decision = dict(zip(BINS, DECISIONS))[corrected_target]
+                if verified_target != "Not verified" and verification_note.strip():
+                    corrected_target = verified_target
+                    corrected_decision = dict(zip(BINS, DECISIONS))[verified_target]
+                if special == "Yes" or result["material_category"] == "Hazardous or special waste" or edited_material == "Hazardous or special waste" or refined["final_bin"] == "Special drop-off":
+                    corrected_target = "Special drop-off"
+                    corrected_decision = "Special handling needed"
+                    verified_target = "Special drop-off" if verified_target == "Special drop-off" else "Not verified"
+                corrected_reasons = refined["reasons"] if corrected_target == refined["final_bin"] else ["auditor-corrected route"]
+                audit_judgment, audit_reason = infer_audit_judgment(bin_found, {"final_bin":corrected_target,"reasons":corrected_reasons})
                 row = {
+                    "record_id": str(uuid4()),
+                    "site": site_name.strip() or "Unnamed site",
+                    "mass_kg": mass_kg if mass_kg and mass_kg > 0 else None,
+                    "warm_material": warm_material if corrected_target != "Special drop-off" else UNKNOWN,
+                    "verified_target_bin": verified_target if verification_note.strip() else "Not verified",
+                    "verification_note": verification_note.strip(),
+                    "data_source": "field",
+                    "input_method": image_source,
+
                     "date": str(audit_date),
                     "location": location,
                     "bin_found": bin_found,
                     "item_name": edited_item,
                     "material_category": edited_material,
                     "ai_bin": result["likely_bin"],
-                    "final_bin": edited_bin,
-                    "decision_label": edited_decision,
+                    "final_bin": corrected_target,
+                    "decision_label": corrected_decision,
                     "confidence": result["confidence"],
                     "clean_empty": clean_empty,
                     "food_residue": has_food,
@@ -956,9 +976,14 @@ with tabs[0]:
                 }
 
                 st.session_state.rows.append(row)
-                st.success("Saved. The dashboard has been updated.")
+                st.session_state.ai_result = None
+                st.session_state.last_image_signature = None
+                st.session_state.save_notice = True
+                st.rerun()
 
     st.divider()
+    if st.session_state.pop("save_notice", False):
+        st.success("Saved. Download the audit CSV before closing or refreshing your session.")
     st.subheader("Live audit snapshot")
     render_snapshot(get_df())
 
@@ -970,17 +995,19 @@ with tabs[1]:
 
     if df.empty:
         st.info("No saved rows yet. Use the scanner or load demo data.")
-        if st.button("Load demo data", type="primary"):
-            st.session_state.rows.extend(load_demo_rows())
+        if st.button("Load synthetic demo data", type="primary"):
+            st.session_state.rows = load_demo_rows()
             st.rerun()
     else:
+        if "data_source" in df and (df["data_source"] == "demo").any():
+            st.warning("Contains synthetic demo data; do not report these summary figures as field evidence.")
         total = len(df)
         problem_df = df[df["audit_judgment"].isin(PROBLEM_JUDGMENTS)]
         problem_rate = len(problem_df) / total if total else 0
 
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Total items", total)
-        m2.metric("Problem items", len(problem_df))
+        m1.metric("Total records", total)
+        m2.metric("Problem records", len(problem_df))
         m3.metric("Problem rate", f"{problem_rate:.0%}")
         m4.metric("Most common site", df["location"].mode()[0])
 
@@ -1018,8 +1045,9 @@ with tabs[1]:
         fig.update_layout(height=420, margin=dict(l=20, r=20, t=55, b=20))
         st.plotly_chart(fig, use_container_width=True)
 
-        st.subheader("Recommended intervention")
-        st.success(make_recommendation(df))
+        st.subheader("Initial rule-based suggestion")
+        st.info(make_recommendation(df))
+        st.caption("Use Optimize for budgeted portfolio selection and verified mass-based impact.")
 
 
 with tabs[2]:
@@ -1028,8 +1056,8 @@ with tabs[2]:
     a, b, c = st.columns([1, 1, 2])
 
     with a:
-        if st.button("Load demo data", use_container_width=True):
-            st.session_state.rows.extend(load_demo_rows())
+        if st.button("Load synthetic demo", use_container_width=True, disabled=bool(st.session_state.rows)):
+            st.session_state.rows = load_demo_rows()
             st.rerun()
 
     with b:
@@ -1058,6 +1086,16 @@ with tabs[2]:
 
 
 with tabs[3]:
+    render_optimizer(get_df())
+
+with tabs[4]:
+    render_district()
+
+with tabs[5]:
+    render_validation()
+    render_calibration()
+
+with tabs[6]:
     st.subheader("Automatic report")
 
     df = get_df()
