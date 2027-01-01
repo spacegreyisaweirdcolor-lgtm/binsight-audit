@@ -3,6 +3,7 @@ import json
 from datetime import date
 from html import escape
 from uuid import uuid4
+from warm_factors import FACTORS, UNKNOWN
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
 
@@ -666,7 +667,7 @@ This audit recorded {total} waste records, mostly from the {top_location.lower()
 
 The app found a {problem_rate:.0%} sorting problem rate. The most common material category was {top_material.lower()}. The most common sorting issue was: {top_reason}.
 
-Recommended intervention: {recommendation}
+Initial rule-based suggestion (not the budget optimizer): {recommendation}
 
 The value of this audit is that it does not only count waste. It combines AI image recognition with follow-up answers about residue, recycling symbols, caps, and local program rules. That makes the final result more useful than a simple photo classifier.
 """.strip()
@@ -920,6 +921,9 @@ with tabs[0]:
             mass_kg = st.number_input("Measured mass (kg)", min_value=0.0, step=0.01, format="%.3f", value=None, key=f"mass_{result_key}")
             verified_target = st.selectbox("Independently verified feasible target route",
                 ["Not verified", "Trash", "Recycling", "Compost", "Special drop-off"], key=f"verified_{result_key}")
+            warm_material = st.selectbox("Independently identified WARM material (optional climate screening)",
+                [UNKNOWN] + list(FACTORS), key=f"warm_{result_key}",
+                help="Select only a material you can verify. Do not guess a resin, metal or paper grade.")
             verification_note = st.text_input("Local verification source (staff, hauler rule or approved pilot)", placeholder="No personal information", key=f"proof_{result_key}")
             if verified_target != "Not verified" and not verification_note.strip():
                 st.caption("Without a recorded verification source, this route will be saved as unverified.")
@@ -939,6 +943,7 @@ with tabs[0]:
                     "record_id": str(uuid4()),
                     "site": site_name.strip() or "Unnamed site",
                     "mass_kg": mass_kg if mass_kg and mass_kg > 0 else None,
+                    "warm_material": warm_material if corrected_target != "Special drop-off" else UNKNOWN,
                     "verified_target_bin": verified_target if verification_note.strip() else "Not verified",
                     "verification_note": verification_note.strip(),
                     "data_source": "field",
@@ -1039,8 +1044,9 @@ with tabs[1]:
         fig.update_layout(height=420, margin=dict(l=20, r=20, t=55, b=20))
         st.plotly_chart(fig, use_container_width=True)
 
-        st.subheader("Recommended intervention")
-        st.success(make_recommendation(df))
+        st.subheader("Initial rule-based suggestion")
+        st.info(make_recommendation(df))
+        st.caption("Use Optimize for budgeted portfolio selection and verified mass-based impact.")
 
 
 with tabs[2]:
