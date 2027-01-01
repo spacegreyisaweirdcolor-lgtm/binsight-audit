@@ -4,6 +4,7 @@ from datetime import date
 from html import escape
 from uuid import uuid4
 from warm_factors import FACTORS, UNKNOWN
+from district_ui import render_district
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
 
@@ -681,7 +682,7 @@ glass_accepted = st.sidebar.selectbox("Glass accepted in recycling?", ["Yes", "N
 st.sidebar.caption("AI vision is enabled when a server-side API key is configured.")
 
 
-tabs = st.tabs(["Scanner", "Dashboard", "Audit log", "Optimize", "Measure impact", "Report"])
+tabs = st.tabs(["Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
 
 
 with tabs[0]:
@@ -1088,10 +1089,13 @@ with tabs[3]:
     render_optimizer(get_df())
 
 with tabs[4]:
+    render_district()
+
+with tabs[5]:
     render_validation()
     render_calibration()
 
-with tabs[5]:
+with tabs[6]:
     st.subheader("Automatic report")
 
     df = get_df()
