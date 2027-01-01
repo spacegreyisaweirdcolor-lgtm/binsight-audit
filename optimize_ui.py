@@ -6,6 +6,7 @@ import json
 
 import pandas as pd
 import streamlit as st
+from warm_factors import FACTORS, UNKNOWN, SOURCE, SOURCE_URL, SHORT_TON_KG
 
 from optimize_engine import (
     Action, MAX_ACTIONS, clean, opportunities, enumerate_plans, best_plan, evaluate,
@@ -17,10 +18,10 @@ def demo_audit_rows():
     """Synthetic aggregate observations, never presented as field results."""
     rows = []
     specs = [
-        ("Cafeteria", "Trash", "Recycling", 14.0, "Clean cans and bottles"),
+        ("Cafeteria", "Trash", "Recycling", 14.0, "Clean aluminum cans"),
         ("Cafeteria", "Trash", "Compost", 26.0, "Food scraps"),
         ("Cafeteria", "Recycling", "Trash", 8.0, "Mixed wrappers"),
-        ("Hallway", "Trash", "Recycling", 10.0, "Paper and bottles"),
+        ("Hallway", "Trash", "Recycling", 10.0, "Office paper"),
         ("Hallway", "Recycling", "Trash", 3.5, "Nonaccepted packaging"),
         ("Cafeteria", "Recycling", "Recycling", 15.0, "Correctly sorted containers"),
         ("Cafeteria", "Trash", "Not verified", 5.0, "Unconfirmed material"),
@@ -34,6 +35,7 @@ def demo_audit_rows():
             "mass_kg": mass, "verified_target_bin": target,
             "verification_note": "Synthetic scenario assumption" if target != "Not verified" else "",
             "data_source": "demo",
+            "warm_material": {0:"Aluminum cans",1:"Food waste",3:"Office paper"}.get(i, UNKNOWN),
             "audit_judgment": ("Likely correctly sorted" if found == target else
                                "Not diverted" if found == "Trash" and target in {"Recycling","Compost"}
                                else "Likely contamination" if found == "Recycling" and target == "Trash"
@@ -61,7 +63,7 @@ def demo_actions(groups):
 
 AUDIT_TEMPLATE = [
     "record_id","site","date","location","bin_found","item_name","material_category",
-    "mass_kg","verified_target_bin","verification_note","data_source"
+    "mass_kg","verified_target_bin","verification_note","data_source","warm_material"
 ]
 
 
@@ -82,6 +84,8 @@ def import_audit_csv(upload):
         raise ValueError("bin_found contains an unknown bin. Use Trash, Recycling, Compost, Special drop-off or Unsure.")
     if "verified_target_bin" in frame and not set(frame["verified_target_bin"]).issubset(valid_targets):
         raise ValueError("verified_target_bin contains an unknown route.")
+    if "warm_material" in frame and not set(frame["warm_material"]).issubset(set(FACTORS) | {UNKNOWN, ""}):
+        raise ValueError("Unknown WARM material. Use an exact supported material or leave blank; do not guess.")
     if "mass_kg" in frame:
         vals = pd.to_numeric(frame["mass_kg"].replace("", float("nan")), errors="coerce")
         import math
@@ -92,7 +96,7 @@ def import_audit_csv(upload):
         ids = frame["record_id"].loc[frame["record_id"] != ""]
         if ids.duplicated().any():
             raise ValueError("Duplicate record identifiers in the CSV.")
-    for col in ("site","mass_kg","verified_target_bin","verification_note","data_source",
+    for col in ("site","mass_kg","verified_target_bin","verification_note","data_source","warm_material",
                 "ai_bin","final_bin","decision_label","confidence","audit_judgment","audit_reason","education_message"):
         if col not in frame:
             frame[col] = ""
@@ -154,7 +158,21 @@ def render_optimizer(df):
         return
     st.dataframe(pd.DataFrame([{"Location":g.location,"Found":g.found,"Verified target":g.target,
                   "Outcome":g.kind,"Observed kg":g.mass,"Records":g.records} for g in groups]),hide_index=True,use_container_width=True)
-    scope = hashlib.sha256(json.dumps([source,site,selected_dates,[(g.id,g.mass,g.records) for g in groups]],sort_keys=True).encode()).hexdigest()[:16]
+    scope = hashlib.sha256(json.dumps([source,site,selected_dates,[(g.id,g.mass,g.records,g.climate_potential_kgco2e,g.climate_covered_kg) for g in groups]],sort_keys=True).encode()).hexdigest()[:16]
+    climate_covered = stats["climate_covered_kg"]
+    climate_eligible = stats["climate_eligible_kg"]
+    with st.expander("Optional climate-impact screening (EPA WARM v16)",expanded=False):
+        st.write("Compare modeled landfill and recycling/centralized composting routes using published U.S. national-average factors. Only independently coded, supported material and verified diversion routes are included. No estimate for contamination correction.")
+        st.metric("Diversion mass with supported material factor",
+                  f"{climate_covered:.2f} / {climate_eligible:.2f} kg",
+                  help="Uncoded or unsupported materials are excluded, not treated as zero emissions.")
+        if climate_eligible and climate_covered < climate_eligible:
+            st.warning("Partial coverage: a climate-optimized plan may overlook uncoded material. Finish material verification before using this as an overall climate decision.")
+        st.markdown(f"[Factor documentation: {SOURCE}]({SOURCE_URL})")
+        climate_enabled = st.checkbox("Compare the conditional scenario: trash is landfilled; verified recycling/compost diversion is realized at the modeled facilities",
+                                      value=demo, key=f"opt_warm_assumptions_{scope}",disabled=climate_covered<=0)
+        st.caption("Screening estimate, not measured emissions, a GHG inventory, or local facility-specific life-cycle analysis. Factors and facility assumptions are fixed; scenario ranges reflect intervention effectiveness only. Extra intervention-equipment and operating emissions are not calculated.")
+    climate_enabled = bool(climate_enabled and climate_covered > 0)
     if st.session_state.get("opt_scope") != scope:
         st.session_state.opt_scope = scope
         st.session_state.opt_actions = []
@@ -197,9 +215,11 @@ def render_optimizer(df):
     st.subheader("3. Budget-constrained plan")
     left,right = st.columns(2)
     budget = left.number_input("Available budget ($)",min_value=0.0,value=300.0,step=25.0,format="%.2f",key="opt_budget")
-    objective = right.selectbox("Goal",["combined","diversion","contamination"],format_func={
-        "combined":"Corrected sorting mass (both outcomes)","diversion":"Landfill diversion only",
-        "contamination":"Contamination correction only"}.get,key="opt_objective")
+    objectives = ["combined","diversion","contamination"] + (["climate"] if climate_enabled else [])
+    objective = right.selectbox("Goal",objectives,format_func={
+        "combined":"Corrected sorting mass (both outcomes)","diversion":"Trash-to-recovery diversion only",
+        "contamination":"Contamination correction only","climate":"Modeled climate benefit (covered mass only)"}.get,key=f"opt_objective_{scope}_{climate_enabled}")
+    unit = "kg CO₂e" if objective == "climate" else "kg"
     mode = st.radio("Planning policy",["low","mid"],format_func={"low":"Conservative: maximize lower bound","mid":"Midpoint scenario: maximize assumed central effect"}.get,horizontal=True,key="opt_mode")
     if not horizon.strip():
         st.error("Specify a common cost horizon.")
@@ -216,25 +236,32 @@ def render_optimizer(df):
     chosen = [actions[i] for i in best["selected"]]
     k = st.columns(3)
     k[0].metric("Planned spending",f"${best['cost']:,.2f}")
-    k[1].metric("Corrected sample mass (goal)",f"{mid['value']:.2f} kg",help="Midpoint conditional on stated effect ranges")
-    k[2].metric("Scenario bounds",f"{low['value']:.2f}–{high['value']:.2f} kg",help="Assumption range, not a statistical confidence interval")
+    k[1].metric("Objective at midpoint",f"{mid['value']:.2f} {unit}",help="Midpoint conditional on stated effect ranges")
+    k[2].metric("Scenario bounds",f"{low['value']:.2f}–{high['value']:.2f} {unit}",help="Assumption range, not a statistical confidence interval")
     if not chosen:
         st.warning("No positive-benefit intervention is selected under this budget/policy. Consider measuring missing effects or changing the budget; do not reinterpret zero effects as proven.")
     else:
         st.dataframe(pd.DataFrame([{"Selected action":a.name,"Cost ($)":a.cost,"Effect lower":f"{a.low:.0%}","Effect upper":f"{a.high:.0%}"} for a in chosen]),hide_index=True,use_container_width=True)
     st.dataframe(pd.DataFrame([{"Outcome":label,"Lower kg":low[key],"Midpoint kg":mid[key],"Upper kg":high[key]}
         for key,label in [("diversion","Waste found in trash → verified recovery"),("contamination","Wrong contents corrected in recycling/compost")]]),hide_index=True,use_container_width=True)
+    if climate_enabled:
+        st.markdown("**Conditional greenhouse-gas comparison**")
+        st.dataframe(pd.DataFrame([{"Scenario":label,"Modeled avoided kg CO₂e":p["climate"],
+                        "Projected diverted kg with factor":p["climate_covered_diversion"],
+                        "Total projected diverted kg":p["diversion"]}
+            for label,p in [("Lower",low),("Midpoint",mid),("Upper",high)]]),hide_index=True,use_container_width=True)
+        st.caption("Applies only to supported, independently coded material diverted from a conditional landfill baseline. No climate credit for contamination correction or uncoded mass.")
     st.caption("Overlap is modeled conservatively: for any shared waste stream, only the strongest selected fraction is counted. Neither synergy nor adverse spillovers are modeled. These are potential effects on the observed sample, not verified landfill reductions.")
     st.markdown("**Compare selection methods and spending choices**")
     base = frequent_baseline(groups,actions,budget,mode,objective)
     greedy = greedy_baseline(groups,actions,budget,mode,objective)
-    st.dataframe(pd.DataFrame([{"Method":n,"Cost ($)":p["cost"],"Goal kg":p["value"],
+    st.dataframe(pd.DataFrame([{"Method":n,"Cost ($)":p["cost"],f"Goal ({unit})":p["value"],
             "Selected":", ".join(actions[i].name for i in p["selected"]) or "None"}
         for n,p in [("Largest record-count target (one action)",base),("Greedy marginal gain per dollar",greedy),("Exact budget optimization",best)]]),hide_index=True,use_container_width=True)
     st.caption("The count baseline uses saved record counts, not individual-item counts for aggregate CSV rows. All methods use the same assumptions and are limited to the same feasible budget.")
-    curve = pd.DataFrame([{"Cost ($)":p["cost"],"Goal kg":p["value"]} for p in frontier(plans)])
+    curve = pd.DataFrame([{"Cost ($)":p["cost"],f"Goal ({unit})":p["value"]} for p in frontier(plans)])
     if len(curve)>1:
-        st.scatter_chart(curve,x="Cost ($)",y="Goal kg")
+        st.scatter_chart(curve,x="Cost ($)",y=f"Goal ({unit})")
     st.caption(f"Exact search evaluated {len(plans):,} feasible portfolios; chart shows nondominated cost/benefit choices up to your budget.")
 
     st.subheader("4. Which evidence should we gather next?")
@@ -243,15 +270,26 @@ def render_optimizer(df):
         st.session_state.opt_sensitivity_result = (scope, repr(actions), budget, objective, sensitivity(groups,actions,budget,objective))
     sr = st.session_state.get("opt_sensitivity_result")
     if sr and sr[:4] == (scope, repr(actions), budget, objective):
-        st.dataframe(pd.DataFrame(sr[4]),hide_index=True,use_container_width=True)
+        sr_frame = pd.DataFrame(sr[4]).drop(columns=["max_endpoint_regret_kg" if objective=="climate" else "max_endpoint_regret_kgco2e"])
+        st.dataframe(sr_frame,hide_index=True,use_container_width=True)
 
-    payload = {"schema_version":1,"data_type":"synthetic demonstration" if demo else "field / imported",
+    payload = {"schema_version":2,"data_type":"synthetic demonstration" if demo else "field / imported",
                "site":site,"baseline_dates":selected_dates,"cost_horizon":horizon,"budget":budget,
-               "objective":objective,"policy":mode,"sample_stats":stats,"groups":[asdict(g) for g in groups],
+               "objective":objective,"objective_unit":unit,"policy":mode,"sample_stats":stats,"groups":[asdict(g) for g in groups],
                "actions":[asdict(a) for a in actions],"selected":[a.name for a in chosen],
                "bounds":{"lower":low,"midpoint":mid,"upper":high},
                "baseline_comparisons":{"record_count":base,"greedy":greedy},
-               "model":"Max effect per shared stream; no extrapolation; conditional on inputs."}
+               "model":"Max effect per shared stream; no extrapolation; conditional on inputs.",
+               "climate_screen":{"enabled":climate_enabled,"source":SOURCE,"source_url":SOURCE_URL,
+                  "factors_mtco2e_per_us_short_ton":FACTORS if climate_enabled else {},
+                  "short_ton_kg":SHORT_TON_KG,"assumption":"Conditional national-average landfill versus recycling/centralized composting; effects not verified; partial coverage reported; no GHG inventory; intervention equipment and operating emissions not calculated."}}
+    if not climate_enabled:
+        # Do not export calculated climate results without the explicit scenario acknowledgement.
+        for p in [low,mid,high,base,greedy]:
+            p.pop("climate",None)
+            p.pop("climate_covered_diversion",None)
+        for group in payload["groups"]:
+            group.pop("climate_potential_kgco2e",None)
     plan_id = hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()[:16]
     payload["plan_id"] = plan_id
     st.session_state.latest_opt_plan = {"id":plan_id,"demo":demo}
