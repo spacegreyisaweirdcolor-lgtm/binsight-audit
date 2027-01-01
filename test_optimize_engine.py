@@ -1,5 +1,6 @@
 import unittest
 import random
+from warm_factors import savings_per_kg, SHORT_TON_KG
 from optimize_engine import (Action, Opportunity, opportunities, evaluate, solve, enumerate_plans,
                              best_plan, frontier, greedy_baseline, frequent_baseline, sensitivity, paired_impact, calibrate_effect)
 
@@ -93,5 +94,37 @@ class CalibrationTests(unittest.TestCase):
         r=calibrate_effect(rows)
         self.assertLess(r["effect"],0)
         self.assertIsNone(r["planner_candidate_range"])
+
+class ClimateTests(unittest.TestCase):
+    def test_conversion_and_unsupported(self):
+        self.assertAlmostEqual(savings_per_kg("Aluminum cans","Recycling"),9.15*1000/SHORT_TON_KG)
+        self.assertAlmostEqual(savings_per_kg("Food waste","Compost"),.65*1000/SHORT_TON_KG)
+        self.assertIsNone(savings_per_kg("Food waste","Recycling"))
+        self.assertIsNone(savings_per_kg("Not coded / unknown","Recycling"))
+    def test_coverage_only_for_verified_diversion(self):
+        rows=[row(warm_material="Aluminum cans",mass_kg=2),
+              row(record_id="2",mass_kg=3,warm_material="Not coded / unknown"),
+              row(record_id="3",mass_kg=4,bin_found="Recycling",verified_target_bin="Trash",warm_material="Aluminum cans"),
+              row(record_id="4",mass_kg=5,verification_note="",warm_material="Aluminum cans")]
+        g,stats=opportunities(rows)
+        self.assertEqual(stats["climate_eligible_kg"],5)
+        self.assertEqual(stats["climate_covered_kg"],2)
+        self.assertAlmostEqual(sum(x.climate_potential_kgco2e for x in g),2*savings_per_kg("Aluminum cans","Recycling"))
+        self.assertEqual(sum(x.mass for x in g),9)
+    def test_climate_objective_can_select_other_plan(self):
+        groups,stats=opportunities([row(warm_material="Aluminum cans",mass_kg=2),
+                                    row(record_id="2",location="Hall",warm_material="Glass",mass_kg=10)])
+        a=[Action(g.location,50,(g.id,),.5,.5,"test") for g in groups]
+        mass=solve(groups,a,50,"low","diversion")
+        climate=solve(groups,a,50,"low","climate")
+        self.assertNotEqual(mass["selected"],climate["selected"])
+        self.assertEqual(a[climate["selected"][0]].name,"Cafe")
+    def test_climate_overlap(self):
+        groups,_=opportunities([row(warm_material="Aluminum cans",mass_kg=2)])
+        a=[Action("A",10,(groups[0].id,),.5,.5,"test"),Action("B",10,(groups[0].id,),.7,.7,"test")]
+        self.assertAlmostEqual(evaluate(groups,a,(0,1),"low","climate")["climate_covered_diversion"],1.4)
+        self.assertAlmostEqual(evaluate(groups,a,(0,1),"low","climate")["value"],1.4*savings_per_kg("Aluminum cans","Recycling"))
+        result=sensitivity(groups,a,20,"climate")
+        self.assertTrue(all(r["max_endpoint_regret_kg"] is None for r in result))
 
 if __name__=="__main__": unittest.main()
