@@ -68,4 +68,4 @@ def render_studio():
     if goal == "climate":
         st.info(f"Climate screening covers {stats['climate_covered_kg']:.1f} of {stats['climate_eligible_kg']:.1f} kg of eligible diversion opportunity in this example. National-average WARM factors, not measured emissions.")
     st.markdown("#### Put it to work")
-    st.write("Use Scanner to record your own audit, Optimize to define and compare feasible interventions, District to allocate funding across schools, and Measure impact to test whether your intervention actually worked.")
+    st.write("Try Adaptive lab to decide whether to fund a pilot or implement now. Use Scanner and Optimize for your own verified audit, District for shared funding, and Measure impact for follow-up evaluation.")
