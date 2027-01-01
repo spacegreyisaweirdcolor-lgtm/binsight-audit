@@ -7,7 +7,7 @@ Extends the existing BinSight Audit Streamlit prototype. The original scanner an
 ```sh
 python -m pip install -r requirements.txt
 streamlit run app.py
-python -m unittest test_optimize_engine test_streamlit_app -v
+python -m unittest test_optimize_engine test_district_engine test_streamlit_app -v
 ```
 
 Tested with Python 3.12, Streamlit 1.69.0, pandas, Plotly and the dependencies already in requirements.txt. Photo recognition still requires a privately configured Gemini API key; live API requests were not tested. Do not commit secrets.
@@ -63,3 +63,32 @@ kg CO2e = corrected kg * (landfill factor - alternative factor) * 1000 / 907.184
 Factors are rounded metric tonnes CO2e per US short ton of incoming material, using national-average landfilling assumptions. The scenario requires explicit acknowledgement for field data, reports coverage, keeps corrected kg and kg CO2e separate, and makes climate-optimized portfolios optional. There is no credit for contamination correction because downstream fate is not established. Additional embodied or operational emissions from the interventions themselves are not modeled. Conditional effect bounds do not capture uncertainty in the fixed emission factors or facility assumptions; this is comparative screening and not a GHG inventory, an actual impact measurement, a full LCA, or a site-specific decision guarantee. The exported plan lists the factors and assumptions only when climate screening is enabled.
 
 Existing school waste-tracking platforms already provide audits and dashboards, so the submission should emphasize the transparent, validated decision workflow rather than novelty of waste tracking alone. See https://www.wastetracking.com/solution-schools.html for one example. A complete prior-art review and field proof are still needed.
+
+## Release candidate: shared district allocation
+
+The **District** tab is an optional multi-school administrator workflow. It retains the existing field audit, single-school physical and climate objectives, and follow-up/pilot calibration. It does not upload private historical AAPS charts or benchmark assumptions to the repository.
+
+### Demo
+
+Open District → Synthetic district demonstration → Optimize district allocation. Three invented, distinctly named school samples are provided, each with a measured-sample scenario of 100 kg and distinct potential problem streams. They are generic synthetic data, not the historical AAPS samples. Inspect the pooled, balanced and equal-split allocations; change budget, lower/midpoint policy, physical objective, or school-specific caps. Re-run after input changes.
+
+### Field workflow
+
+1. For each school, use the existing measured, independently verified audit and Optimize tab to enter feasible candidate interventions, full costs over the same pilot horizon, and documented lower/upper effects. Export that school's plan JSON.
+2. Upload 2–8 unique school plans in District. The planner re-optimizes all candidate actions, not just the previously selected actions. Their source plan identifiers and audit dates are retained; the content hash checks integrity, not provenance, source accuracy or staff approval.
+3. Check for comparable collection protocol, exposure/size and time horizon across samples. Attest separate waste streams and jointly feasible actions. Mixed synthetic/field sets, mismatched horizons, unnamed/duplicate schools, invalid route/mass/action fields, and sites with zero opportunity for the selected objective are rejected. A zero-action site is not silently omitted.
+4. Select the shared budget, optional site-specific caps, physical objective (diversion, contamination correction, or combined), and conservative lower-bound or midpoint scenario. Click Optimize district allocation. The three policies are:
+   - **Equal split:** give every school the same budget share, rounded down to whole cents; any unused amounts remain unspent. Apply optional local caps. This is a rigid baseline rather than an optimized apportionment.
+   - **Pooled maximum physical mass:** maximize the sum of modeled corrected kg across all sites under the same shared budget and caps.
+   - **Balanced opportunity coverage:** first maximize the minimum selected-objective correction fraction across sites, then maximize the total modeled correction at that threshold. Each denominator is that school's measured, independently verified opportunity mass for the selected objective.
+5. Inspect school allocations, scenario bounds and per-site coverage; export the complete district plan with source plan IDs, input assumptions, district plan ID and separate pilot IDs for school-specific prospective impact measurements.
+
+### Algorithm
+
+Each school has at most 12 candidate actions. Enumerate all of its feasible portfolios and prune cost/value-dominated portfolios. Pool schools using a sparse multiple-choice knapsack dynamic program: convolve local frontiers, combine equivalent-cost states and retain nondominated cumulative cost/value states. This avoids enumerating the full Cartesian product of every site's portfolios. For max-min coverage, binary search attainable local correction fractions: a threshold is feasible exactly when every site has a qualifying portfolio and the sum of its least-cost qualifying portfolios fits the shared budget. Re-run pooled dynamic programming restricted to qualifying choices. The method returns exact solutions within cent-rounded monetary and explicit floating-point comparison tolerances; a computation guard rejects cases exceeding 50,000 states or 2,000,000 transitions per DP rather than silently approximating. Source JSON files are limited to 1 MB and 1,000 groups per site; input actions and sites have explicit size limits.
+
+The district solver was independently checked against brute-force Cartesian enumeration in 35 randomized small cases. It also reproduced physical objective totals and equal/balanced minimum coverage for the 50 previously run historical-composition-informed AAPS scenarios (the user-provided data and benchmark remain private). The app includes 31 total automated tests covering the physical and climate engines, import, budgets, objective/route scope, fairness, and Streamlit workflows.
+
+### Limitations and interpretation
+
+The district model uses **physical observations, not district census or GHG inventory data**. It assumes comparable audit samples, independent site streams, consistent full cost horizons and jointly feasible actions. It does not model enrollment or time-based scaling, local procurement constraints, overlapping district services, bulk cost discounts, shared staff scheduling, demographic equity, joint inter-school effects, or annual outcomes. Balanced coverage is not evidence of environmental justice or a claim of equal need. No district-level climate objective is implemented; individual-school WARM screening remains available. Lower/upper values are effect scenarios, not confidence intervals. None of these prospective plans establish actual environmental benefits without measured follow-up. Do not deploy a special-waste collection intervention involving student handling.
