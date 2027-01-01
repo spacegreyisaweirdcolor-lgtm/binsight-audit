@@ -5,6 +5,7 @@ from html import escape
 from uuid import uuid4
 from warm_factors import FACTORS, UNKNOWN
 from district_ui import render_district
+from scenario_studio import render_studio
 from optimize_ui import (render_optimizer, render_validation, render_calibration, demo_audit_rows,
                          audit_template, import_audit_csv)
 
@@ -76,19 +77,38 @@ st.markdown(
     """
 <style>
     .block-container {
-        padding-top: 1.2rem;
-        max-width: 1280px;
+        padding-top: 2.25rem;
+        max-width: 1500px;
     }
 
     .top-hero {
-        padding: 1.6rem 1.8rem;
-        border-radius: 26px;
-        background: linear-gradient(135deg, #0B3D2E 0%, #106B45 48%, #7ACB91 100%);
+        padding: 2rem 2rem;
+        border-radius: 22px;
+        background: radial-gradient(ellipse at 86% 10%, rgba(78,181,135,.35), transparent 48%),
+                    linear-gradient(125deg, #0a2018 0%, #15352a 75%, #254f3e 100%);
         color: white;
         box-shadow: 0 18px 45px rgba(16, 107, 69, 0.20);
         margin-bottom: 1rem;
     }
 
+    .top-hero .brand-label {
+        font-size: .79rem;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: #91edbd;
+        font-weight: 700;
+        margin-bottom: .55rem;
+    }
+    .studio-intro {
+        display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+        flex-wrap: wrap; margin: .3rem 0 .7rem;
+    }
+    .studio-intro h2 { margin: 0; padding-bottom: .2rem; font-size: 1.9rem; letter-spacing: -.045em;}
+    .studio-intro p { margin: 0; opacity: .85; }
+    .studio-note { background: #f8e8b7; color: #493b16; border-radius: 10px; padding: .6rem .9rem; font-weight: 750; font-size: .85rem; }
+    .studio-note small { font-weight: 400; }
+    [data-testid="stTabs"] [role="tab"] { padding-inline: .8rem; font-weight: 650; }
+    div[data-testid="stPlotlyChart"] { border-radius: 15px; overflow: hidden; }
     .top-hero h1 {
         margin: 0;
         font-size: 2.7rem;
@@ -151,9 +171,9 @@ st.markdown(
     }
 
     div[data-testid="stMetric"] {
-        background: white;
-        border: 1px solid #E2ECE5;
-        border-radius: 18px;
+        background: transparent;
+        border: 1px solid rgba(103,157,129,.35);
+        border-radius: 14px;
         padding: 0.85rem;
         box-shadow: 0 8px 20px rgba(13, 61, 46, 0.04);
     }
@@ -171,8 +191,9 @@ st.markdown(
 st.markdown(
     """
 <div class="top-hero">
-    <h1>WasteWise <span style="font-weight:500;font-size:0.65em">| BinSight Audit</span></h1>
-    <p>Audit waste, verify local disposal routes, optimize your intervention budget, and measure the results.</p>
+    <div class="brand-label">BinSight · Environmental intervention engine</div>
+    <h1>WasteWise Optimize</h1>
+    <p>Turn measured waste audits into budgeted intervention plans, then test what works.</p>
 </div>
 """,
     unsafe_allow_html=True,
@@ -682,7 +703,10 @@ glass_accepted = st.sidebar.selectbox("Glass accepted in recycling?", ["Yes", "N
 st.sidebar.caption("AI vision is enabled when a server-side API key is configured.")
 
 
-tabs = st.tabs(["Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
+studio_tab, *tabs = st.tabs(["Scenario studio", "Scanner", "Dashboard", "Audit log", "Optimize", "District", "Measure impact", "Report"])
+
+with studio_tab:
+    render_studio()
 
 
 with tabs[0]:
